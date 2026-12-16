@@ -1,0 +1,153 @@
+---
+title: "Using R Loops for Rmarkdown Reporting"
+author: "Melinda Higgins"
+date: "2026-12-16"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+# echo = FALSE - turn off code in report
+# error = TRUE - keep knitting even if errors
+# warning and message = FALSE - do not show in report
+knitr::opts_chunk$set(echo = FALSE,
+                      error = TRUE,
+                      warning = FALSE,
+                      message = FALSE)
+
+# load R packages
+library(sjPlot)
+library(dplyr)
+
+# load data
+data("mtcars")
+```
+
+# loop through various models
+
+For this example we will use the built-in `mtcars` dataset. 
+
+Suppose we would like to run through a series of models and try a bunch of combinations of variables for different outcomes. And suppose that we want to consider the following variable sets:
+
+* outcomes
+    - `mpg`
+    - `disp`
+    
+* predictor set 1
+    - `cyl`
+    - `hp`
+    
+* predictor set 2
+    - `gear`
+    - `carb`
+    
+* covariate list to adjust for
+    - `vs` + `am`
+
+
+Let's look at a set of 5 models (detailed below):
+
+Model 1 - direct (unadjusted) model with variable from predictor set 1
+
+$$Model\,1\,: Y = p1$$
+
+Model 2 - direct (unadjusted) model with variable from predictor set 2
+
+$$Model\,2\,: Y = p2$$
+
+Model 3 - additive (unadjusted) model with variable from predictor set 1 added to variable from predictor set 2
+
+$$Model\,3\,: Y = p1 + p2$$
+
+Model 4 - interaction (unadjusted) model with variable from predictor set 1 added to variable from predictor set 2 plus the interaction between the two
+
+$$Model\,4\,: Y = p1 + p2 + (p1*p2)$$
+
+Model 5 - interaction model with variable from predictor set 1 added to variable from predictor set 2 plus the interaction between the two - adjusted for 2 more covariates
+
+$$Model\,5\,: Y = p1 + p2 + (p1*p2) + cov1 + cov2$$
+
+---- Begin loop ----
+
+```{r run_analysis, results='asis'}
+# create an emptylist
+all_results <- list()
+
+# 1. Create lists of variables
+outcomes <- c(
+  "mpg",
+  "disp"
+)
+
+pred1 <- c(
+  "cyl",
+  "hp"
+)
+
+pred2 <- c(
+  "gear",
+  "carb"
+)
+
+covs <- "vs + am"
+
+# 2. The Loop
+for (o in outcomes) {
+  # Write the section header
+  cat(paste("\n\n# Outcome Variable:", o, "\n"))
+  
+  for (p1 in pred1) {
+    for (p2 in pred2) {
+      # to compare models good idea to make sure you have
+      # complete cases before you start
+      datm <- mtcars %>% filter(complete.cases(.))
+      
+      # model sequence of 5 models
+      try({
+        m1 <- lm(as.formula(paste(o, "~", p1)), 
+                 data = datm)
+        m2 <- lm(as.formula(paste(o, "~", p2)), 
+                 data = datm)
+        m3 <- lm(as.formula(paste(o, "~", p1, "+", p2)), 
+                 data = datm)
+        m4 <- lm(as.formula(paste(o, "~", p1, "*", p2)), 
+                 data = datm)
+        m5 <- lm(as.formula(paste(o, "~", p1, "*", p2, "+", covs)), 
+                 data = datm)
+        
+        # Create the table
+        tab <- sjPlot::tab_model(
+          m1,
+          m2,
+          m3,
+          m4,
+          m5,
+          dv.labels = c(
+            "Var from Set 1",
+            "Var from Set 2",
+            "Additive",
+            "Interaction",
+            "Interaction Adj for Cov"
+          ),
+          title = paste("Predictors:", p1, "and", p2)
+        )
+        
+        # THIS IS THE CRITICAL LINE:
+        # We do NOT use print(). We do NOT use tagList().
+        # We extract the specific knitr-ready version of the table.
+        cat(tab$knitr)
+        
+        # Adding the interaction plot
+        print(sjPlot::plot_model(m5, type = "int", 
+                                 mdrt.values = "meansd"))
+        
+        # Visual break for Markdown
+        cat("\n\n<br>\n\n")
+      }, silent = TRUE)
+    }
+  }
+}
+
+master_findings <- bind_rows(all_results)
+#View(master_findings)
+```
+
