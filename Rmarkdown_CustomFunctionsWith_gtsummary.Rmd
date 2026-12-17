@@ -1,0 +1,182 @@
+---
+title: "Using Custom Functions with gtsummary"
+subtitle: "Adding Effect Sizes to Table One"
+author: "Melinda Higgins"
+date: "12-16-2026"
+output:
+  html_document: default
+  word_document: default
+  pdf_document: default
+editor_options: 
+  chunk_output_type: console
+header-includes:
+- \usepackage{pdflscape}
+- \newcommand{\blandscape}{\begin{landscape}}
+- \newcommand{\elandscape}{\end{landscape}}
+---
+
+```{r setup, include=FALSE}
+# set up knitting options
+# show code (echo = TRUE)
+# keep knitting even with errors (error = TRUE)
+# hide messages and warnings
+# (message = FALSE)
+# (warning = FALSE)
+knitr::opts_chunk$set(echo = TRUE,
+                      error = TRUE,
+                      message = FALSE,
+                      warning = FALSE)
+
+# load packages needed for this document
+library(dplyr)
+library(gtsummary)
+library(effectsize)
+library(correlation)
+
+# load data if needed
+# for this example use built-in mtcars
+data("mtcars")
+
+# select variables needed
+h1 <- mtcars %>%
+  select(mpg, qsec,
+         hp, drat,
+         vs, cyl, am)
+```
+
+Let's make a Table 1 comparing the following car measurements between `am` 0=automatic and 1=manual cars:
+
+* Continuous approximately normally distributed vars
+    - `mpg` - Miles/(US) gallon
+    - `qsec` - 1/4 mile time
+    
+* Non-normal continuous measures
+    - `hp` - Gross horsepower
+    - `drat` - Rear axle ratio
+    
+* Categorical Variables
+   - `vs` - Engine (0 = V-shaped, 1 = straight)
+   - `cyl` - Number of cylinders (4, 6 or 8)
+   
+For the continuous normally distributed measures, when comparing 2 groups, we will use:
+
+* a two group independent t-test (for now - we'll do the pooled t-test using `t.test()`)
+* and report Cohen's d as the effect size `effectsize::cohens_d()`
+
+For the continuous non-normal measures, when comparing 2 groups, we will use:
+
+* the Mann Whitney (`wilcox.test()`) two group test
+* and report Kendall's tau as the effect size `correlation::correlation(method = "kendall")`
+
+For the categorical measures, when comparing 2 groups, we will use:
+
+* the Chi-square test (`chisq.test()`)
+* and report Cohen's w as the effect size `effectsize::cohens_w()`
+
+In order to accomplish all of this, we will use the `gtsummary` package with the `tbl_summary()` function. Notice that we have defined separate tests for each group of variables. And we have created custom functions for each effect size. These functions are then called from within `add_stat()` function and added as another column to the output.
+
+\newpage
+\blandscape
+
+We will make "Table 1" for comparing automatic cars to those with manual transmissions. First we create custom functions for each effect size we want to compute based on each statistical test run.
+
+For this we will utilize the `effectsize` and `correlation` packages from the `easystats` suite of R packages.
+
+```{r}
+# create custom functions
+# to compute each effect size
+my_escd <- function(data, variable, by, ...) {
+  effectsize::cohens_d(data[[variable]] ~ as.factor(data[[by]]),
+                       pooled_sd = TRUE,
+                       paired = FALSE,
+                       data = data) |> 
+    as.data.frame() %>%
+    dplyr::mutate(
+      stat = glue::glue(
+        "d={style_sigfig(Cohens_d, digits = 3)}, 
+        [{style_sigfig(CI_low, digits = 3)}, {style_sigfig(CI_high, digits = 3)}]"
+        )
+    ) %>%
+    dplyr::pull(stat)
+}
+
+my_estau <- function(data, variable, by, ...) {
+  correlation::correlation(
+    data = data.frame(data[[variable]], 
+                      as.numeric(data[[by]])), 
+    method = "kendall") %>%
+    as.data.frame() %>%
+    dplyr::mutate(
+      stat = glue::glue(
+        "tau={style_sigfig(tau, digits = 3)},
+        [{style_sigfig(CI_low, digits = 3)}, {style_sigfig(CI_high, digits = 3)}]"
+      )
+    ) %>%
+    dplyr::pull(stat)
+}
+
+my_escw <- function(data, variable, by, ...) {
+  table(data[[variable]], data[[by]]) %>%
+  effectsize::cohens_w() %>%
+  as.data.frame() %>%
+    dplyr::mutate(
+      stat = glue::glue(
+        "w={style_sigfig(Cohens_w, digits = 3)},
+        [{style_sigfig(CI_low, digits = 3)}, {style_sigfig(CI_high, digits = 3)}]"
+      )
+    ) %>%
+    dplyr::pull(stat)
+}
+```
+
+
+```{r}
+h1 %>%
+  tbl_summary(
+    # grouping variable
+    by = am,
+    # add labels as needed
+    label = list(
+      mpg = "Mile per gallon",
+      qsec = "1/4 mile time",
+      hp = "Gross horsepower",
+      drat = "Rear axle ratio",
+      vs = "Engine (0 = V-shaped, 1 = straight)",
+      cyl = "Number of cylinders (4, 6 or 8)"
+    ),
+    # set up variable types
+    type = list(
+      c(mpg, qsec) ~ "continuous",
+      c(hp, drat) ~ "continuous2",
+      c(vs, cyl) ~ "categorical"
+    ),
+    # customize number of decimals if wanted
+    digits = list(
+      all_continuous() ~ 2,
+      all_continuous2() ~ 2,
+      all_categorical() ~ 1
+    ),
+    # customize output shown
+    statistic = list(
+      all_continuous() ~ "{mean} ({sd})",
+      all_continuous2() ~ "{median} [{p25}, {p75}]",
+      all_categorical() ~ "{n} ({p}%)"
+    )
+  ) %>%
+  # list specific statistical test to be run
+  add_p(pvalue_fun = label_style_pvalue(digits = 3),
+        test = list(all_continuous() ~ "t.test",
+                    all_continuous2() ~ "wilcox.test",
+                    all_categorical() ~ "chisq.test")) %>%
+  # apply custom functions for each effect size
+  add_stat(fns = list(all_continuous() ~ my_escd,
+                      all_continuous2() ~ my_estau,
+                      all_categorical() ~ my_escw)) |>
+  # add custom heading for new effect size column added
+  modify_header(add_stat_1 = "**Effect Size**")
+
+```
+
+\elandscape
+
+
